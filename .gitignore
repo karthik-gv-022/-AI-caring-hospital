@@ -1,0 +1,14 @@
+.env
+.env.local
+.env*.local
+node_modules/
+__pycache__/
+*.pyc
+.DS_Store
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+ml/models/*.pkl
+ml/models/*.joblib

@@ -1,0 +1,15 @@
+<svg width="40" height="40" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- Hospital Cross Background -->
+  <rect width="40" height="40" rx="8" fill="#10b981"/>
+  
+  <!-- Hospital Cross -->
+  <g fill="white">
+    <!-- Vertical bar -->
+    <rect x="17" y="8" width="6" height="24" rx="3"/>
+    <!-- Horizontal bar -->
+    <rect x="8" y="17" width="24" height="6" rx="3"/>
+  </g>
+  
+  <!-- Heartbeat accent -->
+  <circle cx="32" cy="8" r="4" fill="#ef4444"/>
+</svg>
