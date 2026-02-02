@@ -3,6 +3,7 @@ from fastapi import APIRouter, HTTPException, status, Depends
 from pydantic import BaseModel
 from typing import List, Optional
 from sqlalchemy.orm import Session
+import uuid
 
 from database import get_db
 from models import ChatHistory
@@ -59,6 +60,10 @@ def get_chatbot_response(user_message: str) -> str:
 async def chatbot(request: ChatRequest, db: Session = Depends(get_db)):
     """Hospital chatbot endpoint"""
     try:
+        print(f"🤖 Chatbot request received")
+        print(f"Messages count: {len(request.messages) if request.messages else 0}")
+        print(f"User ID: {request.user_id}")
+        
         if not request.messages:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -66,25 +71,36 @@ async def chatbot(request: ChatRequest, db: Session = Depends(get_db)):
             )
 
         last_message = request.messages[-1]
+        print(f"User message: {last_message.content}")
 
         # Generate response
         response_text = get_chatbot_response(last_message.content)
+        print(f"Bot response: {response_text}")
 
         # Save message + response in a single history row (matches current model)
-        history = ChatHistory(
-            user_id=request.user_id,
-            patient_id=request.patient_id,
-            message=last_message.content,
-            response=response_text,
-        )
-        db.add(history)
-        db.commit()
+        try:
+            history = ChatHistory(
+                id=str(uuid.uuid4()),  # Generate unique ID
+                user_id=request.user_id or "anonymous",  # Handle missing user_id
+                message=last_message.content,
+                response=response_text,
+            )
+            db.add(history)
+            db.commit()
+            print(f"✅ Chat saved to database")
+        except Exception as db_error:
+            print(f"⚠️  Database save error (continuing anyway): {str(db_error)}")
+            db.rollback()
+            # Don't fail the request if database save fails
 
         return ChatResponse(message=response_text, tools_used=[])
 
     except HTTPException:
         raise
     except Exception as e:
+        print(f"❌ Chatbot error: {str(e)}")
+        import traceback
+        traceback.print_exc()
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

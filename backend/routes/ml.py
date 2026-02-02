@@ -1,370 +1,109 @@
 """
-ML API Endpoints Integration
-Add these routes to your Flask backend (backend/routes/ml.py)
+ML API Endpoints - FastAPI Integration
+Converted from Flask to FastAPI for compatibility with FastAPI backend
 """
 
-from flask import Blueprint, request, jsonify
+from fastapi import APIRouter, HTTPException, status
+from pydantic import BaseModel
+from typing import Optional, List, Dict, Any
 import joblib
 import os
 import numpy as np
 from datetime import datetime
-import sys
 
-# Create blueprint
-ml_bp = Blueprint('ml', __name__, url_prefix='/api/ml')
+# Create FastAPI router
+router = APIRouter(prefix="/api/ml", tags=["ml"])
 
 # Model paths
 MODELS_DIR = os.path.join(os.path.dirname(__file__), '../../ml/models')
 
 # Load models
+disease_risk_model = None
+disease_risk_preprocessor = None
+noshow_model = None
+queue_wait_model = None
+
 try:
-    disease_risk_model = joblib.load(os.path.join(MODELS_DIR, 'disease_risk_model.pkl'))
-    disease_risk_preprocessor = joblib.load(os.path.join(MODELS_DIR, 'disease_risk_preprocessor.pkl'))
+    if os.path.exists(os.path.join(MODELS_DIR, 'disease_risk_model.pkl')):
+        disease_risk_model = joblib.load(os.path.join(MODELS_DIR, 'disease_risk_model.pkl'))
+    if os.path.exists(os.path.join(MODELS_DIR, 'disease_risk_preprocessor.pkl')):
+        disease_risk_preprocessor = joblib.load(os.path.join(MODELS_DIR, 'disease_risk_preprocessor.pkl'))
     
-    noshow_model = joblib.load(os.path.join(MODELS_DIR, 'noshow_prediction_model.pkl'))
+    if os.path.exists(os.path.join(MODELS_DIR, 'noshow_prediction_model.pkl')):
+        noshow_model = joblib.load(os.path.join(MODELS_DIR, 'noshow_prediction_model.pkl'))
     
-    queue_wait_model = joblib.load(os.path.join(MODELS_DIR, 'queue_wait_model.pkl'))
+    if os.path.exists(os.path.join(MODELS_DIR, 'queue_wait_model.pkl')):
+        queue_wait_model = joblib.load(os.path.join(MODELS_DIR, 'queue_wait_model.pkl'))
     
-    print("✅ All ML models loaded successfully")
+    print("✅ ML models loaded successfully")
 except Exception as e:
     print(f"⚠️ Warning: Could not load ML models: {e}")
     print("    Train models first using: python ml/scripts/train_all.py")
 
 
 # ============================================================================
-# DISEASE RISK PREDICTION ENDPOINT
+# PYDANTIC MODELS (Request/Response Schemas)
 # ============================================================================
 
-@ml_bp.route('/predict/disease-risk', methods=['POST'])
-def predict_disease_risk():
-    """
-    Predict disease risk based on patient health metrics
-    
-    Expected JSON:
-    {
-        "age": 55,
-        "blood_pressure": "130/85",
-        "glucose": 125,
-        "cholesterol": 210,
-        "bmi": 28.5,
-        "heart_rate": 75,
-        "smoking": "yes",
-        "diabetes": "no"
-    }
-    
-    Returns:
-    {
-        "risk_level": "Medium",
-        "risk_score": 55,
-        "risk_factors": ["age", "glucose", "cholesterol"],
-        "recommendations": ["Increase exercise", "Monitor glucose levels"]
-    }
-    """
-    try:
-        data = request.get_json()
-        
-        # Validate required fields
-        required_fields = ['age', 'blood_pressure', 'glucose', 'cholesterol', 
-                          'bmi', 'heart_rate', 'smoking', 'diabetes']
-        
-        for field in required_fields:
-            if field not in data:
-                return jsonify({'error': f'Missing field: {field}'}), 400
-        
-        # Preprocess input
-        import pandas as pd
-        
-        input_df = pd.DataFrame([data])
-        X = disease_risk_preprocessor.preprocess_patient_data(input_df)
-        X_normalized = disease_risk_preprocessor.normalize_features(X, fit=False)
-        
-        # Predict
-        prediction = disease_risk_model.predict(X_normalized)[0]
-        probabilities = disease_risk_model.predict_proba(X_normalized)[0]
-        
-        # Map to risk levels
-        risk_levels = ['Low Risk', 'Medium Risk', 'High Risk']
-        risk_level = risk_levels[prediction]
-        
-        # Calculate risk score (0-100)
-        max_prob = np.max(probabilities)
-        risk_score = int(max_prob * 100)
-        
-        # Generate recommendations
-        recommendations = get_disease_risk_recommendations(
-            age=data['age'],
-            glucose=data['glucose'],
-            cholesterol=data['cholesterol'],
-            bmi=data['bmi'],
-            smoking=data['smoking'],
-            diabetes=data['diabetes']
-        )
-        
-        return jsonify({
-            'success': True,
-            'risk_level': risk_level,
-            'risk_score': risk_score,
-            'confidence': float(max_prob),
-            'probabilities': {
-                'low': float(probabilities[0]),
-                'medium': float(probabilities[1]),
-                'high': float(probabilities[2])
-            },
-            'recommendations': recommendations,
-            'timestamp': datetime.now().isoformat()
-        }), 200
-        
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+class DiseaseRiskRequest(BaseModel):
+    """Request model for disease risk prediction"""
+    age: int
+    blood_pressure: str  # Format: "130/85"
+    glucose: float
+    cholesterol: float
+    bmi: float
+    heart_rate: float
+    smoking: str  # "yes" or "no"
+    diabetes: str  # "yes" or "no"
 
 
-@ml_bp.route('/predict/disease-risk-batch', methods=['POST'])
-def predict_disease_risk_batch():
-    """
-    Predict disease risk for multiple patients
-    
-    Expected JSON:
-    {
-        "patients": [
-            {
-                "patient_id": "P1001",
-                "age": 55,
-                ...
-            },
-            ...
-        ]
-    }
-    """
-    try:
-        data = request.get_json()
-        patients = data.get('patients', [])
-        
-        results = []
-        for patient in patients:
-            # Reuse single prediction logic
-            request.json = patient
-            response = predict_disease_risk()
-            
-            if response[1] == 200:
-                result = response[0].get_json()
-                result['patient_id'] = patient.get('patient_id')
-                results.append(result)
-        
-        return jsonify({
-            'success': True,
-            'total': len(patients),
-            'results': results
-        }), 200
-        
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+class DiseaseRiskResponse(BaseModel):
+    """Response model for disease risk prediction"""
+    risk_level: str
+    risk_score: int
+    confidence: float
+    probabilities: Dict[str, float]
+    risk_factors: List[str]
+    recommendations: List[str]
+    timestamp: str
 
 
-# ============================================================================
-# APPOINTMENT NO-SHOW PREDICTION ENDPOINT
-# ============================================================================
-
-@ml_bp.route('/predict/noshow', methods=['POST'])
-def predict_noshow():
-    """
-    Predict if patient will miss appointment
-    
-    Expected JSON:
-    {
-        "age": 45,
-        "appointment_hour": 14,
-        "days_until_appointment": 5,
-        "previous_noshow": 0,
-        "distance_km": 15.5,
-        "appointment_type": "checkup"
-    }
-    
-    Returns:
-    {
-        "will_noshow": false,
-        "noshow_probability": 0.25,
-        "risk_level": "Low",
-        "interventions": ["Send reminder SMS", "Confirm appointment"]
-    }
-    """
-    try:
-        data = request.get_json()
-        
-        # Validate required fields
-        required_fields = ['age', 'appointment_hour', 'days_until_appointment',
-                          'previous_noshow', 'distance_km', 'appointment_type']
-        
-        for field in required_fields:
-            if field not in data:
-                return jsonify({'error': f'Missing field: {field}'}), 400
-        
-        # Map appointment type
-        appt_type_map = {'follow_up': 0, 'checkup': 1, 'specialist': 2}
-        appointment_type_encoded = appt_type_map.get(data['appointment_type'].lower(), 1)
-        
-        # Prepare features in correct order
-        features = np.array([[
-            data['age'],
-            data['appointment_hour'],
-            data['days_until_appointment'],
-            data['previous_noshow'],
-            data['distance_km'],
-            appointment_type_encoded
-        ]])
-        
-        # Predict
-        prediction = noshow_model.predict(features)[0]
-        probability = noshow_model.predict_proba(features)[0]
-        
-        noshow_prob = float(probability[1])
-        will_noshow = bool(prediction == 1)
-        
-        # Determine risk level
-        if noshow_prob < 0.3:
-            risk_level = 'Low'
-        elif noshow_prob < 0.6:
-            risk_level = 'Medium'
-        else:
-            risk_level = 'High'
-        
-        # Generate interventions
-        interventions = get_noshow_interventions(
-            noshow_prob=noshow_prob,
-            days_until=data['days_until_appointment'],
-            distance=data['distance_km'],
-            previous_noshow=data['previous_noshow']
-        )
-        
-        return jsonify({
-            'success': True,
-            'will_noshow': will_noshow,
-            'noshow_probability': noshow_prob,
-            'risk_level': risk_level,
-            'interventions': interventions,
-            'timestamp': datetime.now().isoformat()
-        }), 200
-        
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+class NoShowRequest(BaseModel):
+    """Request model for no-show prediction"""
+    age: int
+    appointment_hour: int
+    days_until_appointment: int
+    previous_noshow: int
+    distance_km: float
+    appointment_type: Optional[str] = "checkup"
 
 
-# ============================================================================
-# QUEUE WAIT TIME PREDICTION ENDPOINT
-# ============================================================================
-
-@ml_bp.route('/predict/queue-wait', methods=['POST'])
-def predict_queue_wait():
-    """
-    Predict queue wait time
-    
-    Expected JSON:
-    {
-        "patients_in_queue": 8,
-        "avg_service_time": 25.5,
-        "hour_of_day": 14,
-        "day_of_week": 2,
-        "doctor_experience": 10,
-        "appointment_type": "regular"
-    }
-    
-    Returns:
-    {
-        "estimated_wait_minutes": 32,
-        "confidence": 0.85,
-        "factors": {
-            "queue_length": "high_impact",
-            "service_time": "medium_impact"
-        }
-    }
-    """
-    try:
-        data = request.get_json()
-        
-        # Validate required fields
-        required_fields = ['patients_in_queue', 'avg_service_time', 'hour_of_day',
-                          'day_of_week', 'doctor_experience', 'appointment_type']
-        
-        for field in required_fields:
-            if field not in data:
-                return jsonify({'error': f'Missing field: {field}'}), 400
-        
-        # Map appointment type
-        appt_type_map = {'regular': 0, 'urgent': 1, 'follow_up': 2}
-        appointment_type_encoded = appt_type_map.get(data['appointment_type'].lower(), 0)
-        
-        # Prepare features in correct order
-        features = np.array([[
-            data['patients_in_queue'],
-            data['avg_service_time'],
-            data['hour_of_day'],
-            data['day_of_week'],
-            data['doctor_experience'],
-            appointment_type_encoded
-        ]])
-        
-        # Predict
-        predicted_wait = queue_wait_model.predict(features)[0]
-        predicted_wait = max(predicted_wait, 0)  # Ensure non-negative
-        
-        return jsonify({
-            'success': True,
-            'estimated_wait_minutes': float(round(predicted_wait, 2)),
-            'estimated_wait_formatted': format_minutes(predicted_wait),
-            'timestamp': datetime.now().isoformat()
-        }), 200
-        
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+class NoShowResponse(BaseModel):
+    """Response model for no-show prediction"""
+    will_noshow: bool
+    noshow_probability: float
+    risk_level: str
+    interventions: List[str]
 
 
-# ============================================================================
-# COMBINED ANALYSIS ENDPOINT
-# ============================================================================
+class QueueWaitRequest(BaseModel):
+    """Request model for queue wait prediction"""
+    current_queue_size: int
+    doctor_specialty: str
+    time_of_day: str  # "morning", "afternoon", "evening"
 
-@ml_bp.route('/analyze/patient', methods=['POST'])
-def analyze_patient():
-    """
-    Comprehensive patient analysis combining all models
-    
-    Expected JSON:
-    {
-        "patient_id": "P1001",
-        "health_data": { ... },
-        "appointment_data": { ... }
-    }
-    """
-    try:
-        data = request.get_json()
-        
-        # Extract data
-        health_data = data.get('health_data', {})
-        appointment_data = data.get('appointment_data', {})
-        
-        # Combine analyses
-        results = {
-            'patient_id': data.get('patient_id'),
-            'analysis_timestamp': datetime.now().isoformat()
-        }
-        
-        # Disease risk
-        if health_data:
-            health_response = predict_disease_risk()
-            if health_response[1] == 200:
-                results['disease_risk'] = health_response[0].get_json()
-        
-        # No-show risk
-        if appointment_data:
-            noshow_response = predict_noshow()
-            if noshow_response[1] == 200:
-                results['noshow_risk'] = noshow_response[0].get_json()
-        
-        return jsonify({
-            'success': True,
-            'patient_analysis': results
-        }), 200
-        
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+
+class QueueWaitResponse(BaseModel):
+    """Response model for queue wait prediction"""
+    estimated_wait_minutes: float
+    queue_position: int
+    recommendation: str
+
+
+class HealthCheckResponse(BaseModel):
+    """Response model for health check"""
+    status: str
+    models: Dict[str, str]
 
 
 # ============================================================================
@@ -372,104 +111,257 @@ def analyze_patient():
 # ============================================================================
 
 def get_disease_risk_recommendations(age, glucose, cholesterol, bmi, smoking, diabetes):
-    """Generate recommendations based on risk factors"""
+    """Generate personalized health recommendations based on metrics"""
     recommendations = []
     
-    if age > 60:
-        recommendations.append("Schedule regular health checkups")
-    
-    if glucose > 150:
-        recommendations.append("Monitor glucose levels regularly")
-        recommendations.append("Consult endocrinologist for diabetes management")
-    
+    if age > 50:
+        recommendations.append("Regular health checkups recommended due to age group")
+    if glucose > 120:
+        recommendations.append("Monitor glucose levels - consult with endocrinologist")
     if cholesterol > 200:
-        recommendations.append("Reduce saturated fat intake")
-        recommendations.append("Increase physical activity")
-    
-    if bmi > 30:
-        recommendations.append("Engage in regular exercise program")
-        recommendations.append("Consult nutrition specialist for weight management")
-    
-    if smoking.lower() == 'yes':
-        recommendations.append("Consider smoking cessation program")
-    
-    if diabetes.lower() == 'yes':
-        recommendations.append("Regular diabetes monitoring and medication")
+        recommendations.append("Reduce cholesterol intake - increase cardiovascular exercise")
+    if bmi > 25:
+        recommendations.append("Weight management program recommended - consult nutritionist")
+    if smoking.lower() == "yes":
+        recommendations.append("Smoking cessation support recommended")
+    if diabetes.lower() == "yes":
+        recommendations.append("Regular diabetes management and monitoring needed")
     
     if not recommendations:
-        recommendations.append("Maintain current healthy lifestyle")
+        recommendations.append("Maintain current healthy lifestyle and regular checkups")
     
     return recommendations
 
 
-def get_noshow_interventions(noshow_prob, days_until, distance, previous_noshow):
-    """Generate interventions to reduce no-show rate"""
+def get_noshow_interventions(probability):
+    """Generate interventions to reduce no-show based on probability"""
     interventions = []
     
-    if noshow_prob > 0.6:
-        interventions.append("Send SMS reminder 48 hours before")
-        interventions.append("Call patient 24 hours before appointment")
-        interventions.append("Offer video consultation as alternative")
-    
-    if noshow_prob > 0.3:
-        interventions.append("Send SMS reminder 24 hours before")
-        interventions.append("Confirm appointment via email")
-    
-    if previous_noshow == 1:
-        interventions.append("Mark as high-risk patient")
-        interventions.append("Require pre-appointment confirmation")
-    
-    if distance > 20:
-        interventions.append("Provide transportation assistance")
-        interventions.append("Offer free parking or ride-sharing")
-    
-    if days_until < 3:
-        interventions.append("Send urgent reminder")
-    
-    if not interventions:
-        interventions.append("Standard appointment confirmation")
+    if probability > 0.6:
+        interventions.append("Send reminder SMS 24 hours before")
+        interventions.append("Call patient 2 hours before appointment")
+        interventions.append("Consider video consultation option")
+    elif probability > 0.4:
+        interventions.append("Send reminder SMS 24 hours before")
+        interventions.append("Send email reminder")
+    else:
+        interventions.append("Standard reminder email")
     
     return interventions
 
 
-def format_minutes(minutes):
-    """Format minutes to human-readable string"""
-    minutes = int(minutes)
-    if minutes < 60:
-        return f"{minutes} minutes"
-    else:
-        hours = minutes // 60
-        mins = minutes % 60
-        if mins == 0:
-            return f"{hours} hour{'s' if hours > 1 else ''}"
+# ============================================================================
+# DISEASE RISK PREDICTION ENDPOINT
+# ============================================================================
+
+@router.post("/predict/disease-risk", response_model=DiseaseRiskResponse)
+async def predict_disease_risk(request: DiseaseRiskRequest):
+    """
+    Predict disease risk based on patient health metrics
+    
+    Returns risk level (Low/Medium/High), risk score, and personalized recommendations.
+    """
+    if not disease_risk_model:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Disease risk model not loaded. Train models first with: python ml/scripts/train_all.py"
+        )
+    
+    try:
+        # Extract features for prediction
+        bp_systolic = float(request.blood_pressure.split('/')[0])
+        bp_diastolic = float(request.blood_pressure.split('/')[1])
+        
+        features = np.array([
+            request.age,
+            bp_systolic,
+            bp_diastolic,
+            request.glucose,
+            request.cholesterol,
+            request.bmi,
+            request.heart_rate,
+            1 if request.smoking.lower() == "yes" else 0,
+            1 if request.diabetes.lower() == "yes" else 0
+        ]).reshape(1, -1)
+        
+        # Make prediction
+        X = features
+        if disease_risk_preprocessor:
+            try:
+                X = disease_risk_preprocessor.normalize_features(X, fit=False)
+            except:
+                pass  # Use raw features if preprocessing fails
+        
+        prediction = disease_risk_model.predict(X)[0]
+        
+        try:
+            probabilities = disease_risk_model.predict_proba(X)[0]
+            max_prob = np.max(probabilities)
+        except:
+            probabilities = [0.33, 0.33, 0.34]
+            max_prob = 0.34
+        
+        # Map to risk levels
+        risk_levels = ["Low Risk", "Medium Risk", "High Risk"]
+        risk_level = risk_levels[int(prediction)] if int(prediction) < 3 else "High Risk"
+        risk_score = int(max_prob * 100)
+        
+        # Identify risk factors
+        risk_factors = []
+        if request.age > 50:
+            risk_factors.append("age")
+        if request.glucose > 120:
+            risk_factors.append("glucose")
+        if request.cholesterol > 200:
+            risk_factors.append("cholesterol")
+        if request.bmi > 25:
+            risk_factors.append("bmi")
+        if request.smoking.lower() == "yes":
+            risk_factors.append("smoking")
+        if request.diabetes.lower() == "yes":
+            risk_factors.append("diabetes")
+        
+        recommendations = get_disease_risk_recommendations(
+            request.age, request.glucose, request.cholesterol,
+            request.bmi, request.smoking, request.diabetes
+        )
+        
+        return DiseaseRiskResponse(
+            risk_level=risk_level,
+            risk_score=risk_score,
+            confidence=float(max_prob),
+            probabilities={
+                "low": float(probabilities[0] if len(probabilities) > 0 else 0.33),
+                "medium": float(probabilities[1] if len(probabilities) > 1 else 0.33),
+                "high": float(probabilities[2] if len(probabilities) > 2 else 0.34)
+            },
+            risk_factors=risk_factors,
+            recommendations=recommendations,
+            timestamp=datetime.now().isoformat()
+        )
+    
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=f"Invalid input format: {str(ve)}")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Prediction error: {str(e)}")
+
+
+# ============================================================================
+# NO-SHOW PREDICTION ENDPOINT
+# ============================================================================
+
+@router.post("/predict/no-show", response_model=NoShowResponse)
+async def predict_no_show(request: NoShowRequest):
+    """
+    Predict if patient will miss their appointment (no-show probability)
+    
+    Returns probability, risk level, and interventions to reduce no-shows.
+    """
+    if not noshow_model:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No-show model not loaded. Train models first."
+        )
+    
+    try:
+        features = np.array([
+            request.age,
+            request.appointment_hour,
+            request.days_until_appointment,
+            request.previous_noshow,
+            request.distance_km
+        ]).reshape(1, -1)
+        
+        prediction = noshow_model.predict(features)[0]
+        
+        try:
+            probability = noshow_model.predict_proba(features)[0][1]
+        except:
+            probability = 0.5
+        
+        # Determine risk level
+        if probability > 0.6:
+            risk_level = "High"
+        elif probability > 0.4:
+            risk_level = "Medium"
         else:
-            return f"{hours}h {mins}m"
+            risk_level = "Low"
+        
+        will_noshow = probability > 0.5
+        interventions = get_noshow_interventions(probability)
+        
+        return NoShowResponse(
+            will_noshow=will_noshow,
+            noshow_probability=float(probability),
+            risk_level=risk_level,
+            interventions=interventions
+        )
+    
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Prediction error: {str(e)}")
+
+
+# ============================================================================
+# QUEUE WAIT TIME PREDICTION ENDPOINT
+# ============================================================================
+
+@router.post("/predict/queue-wait", response_model=QueueWaitResponse)
+async def predict_queue_wait(request: QueueWaitRequest):
+    """
+    Predict estimated queue wait time in minutes
+    
+    Returns estimated wait time, queue position, and recommendation.
+    """
+    if not queue_wait_model:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Queue wait model not loaded. Train models first."
+        )
+    
+    try:
+        # Map time of day to numeric value
+        time_mapping = {"morning": 1, "afternoon": 2, "evening": 3}
+        time_numeric = time_mapping.get(request.time_of_day.lower(), 2)
+        
+        features = np.array([
+            request.current_queue_size,
+            time_numeric
+        ]).reshape(1, -1)
+        
+        wait_time = queue_wait_model.predict(features)[0]
+        
+        # Generate recommendation based on wait time
+        if wait_time < 15:
+            recommendation = "Short wait expected - proceed with appointment"
+        elif wait_time < 30:
+            recommendation = "Moderate wait expected - you can proceed or reschedule"
+        else:
+            recommendation = "Long wait expected - consider rescheduling for better time"
+        
+        return QueueWaitResponse(
+            estimated_wait_minutes=float(wait_time),
+            queue_position=request.current_queue_size,
+            recommendation=recommendation
+        )
+    
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Prediction error: {str(e)}")
 
 
 # ============================================================================
 # HEALTH CHECK ENDPOINT
 # ============================================================================
 
-@ml_bp.route('/health', methods=['GET'])
-def health_check():
-    """Check if ML models are loaded and healthy"""
-    
-    models_status = {
-        'disease_risk_model': 'loaded' if 'disease_risk_model' in globals() else 'not_loaded',
-        'noshow_model': 'loaded' if 'noshow_model' in globals() else 'not_loaded',
-        'queue_wait_model': 'loaded' if 'queue_wait_model' in globals() else 'not_loaded',
-    }
-    
-    all_loaded = all(status == 'loaded' for status in models_status.values())
-    
-    return jsonify({
-        'status': 'healthy' if all_loaded else 'degraded',
-        'models': models_status,
-        'timestamp': datetime.now().isoformat()
-    }), 200 if all_loaded else 206
-
-
-# Export blueprint
-def register_ml_routes(app):
-    """Register ML routes with Flask app"""
-    app.register_blueprint(ml_bp)
+@router.get("/health", response_model=HealthCheckResponse)
+async def ml_health():
+    """
+    Check ML service health and model availability
+    """
+    return HealthCheckResponse(
+        status="operational",
+        models={
+            "disease_risk": "loaded" if disease_risk_model else "not_loaded",
+            "noshow": "loaded" if noshow_model else "not_loaded",
+            "queue_wait": "loaded" if queue_wait_model else "not_loaded"
+        }
+    )

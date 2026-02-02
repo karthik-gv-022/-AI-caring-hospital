@@ -41,14 +41,22 @@ export function BookAppointmentDialog({
   const { toast } = useToast();
   const [doctors, setDoctors] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  
+  // Authenticated patient fields
   const [patientId, setPatientId] = useState(null);
+  
+  // Unauthenticated patient fields
+  const [guestName, setGuestName] = useState("");
+  const [guestEmail, setGuestEmail] = useState("");
+  const [guestPhone, setGuestPhone] = useState("");
+  
   const [selectedDoctor, setSelectedDoctor] = useState(preselectedDoctorId || "");
   const [selectedDate, setSelectedDate] = useState("");
   const [selectedTime, setSelectedTime] = useState("");
   const [symptoms, setSymptoms] = useState("");
   const [notes, setNotes] = useState("");
 
-  // Update selected doctor when preselectedDoctorId changes
   useEffect(() => {
     if (preselectedDoctorId) {
       setSelectedDoctor(preselectedDoctorId);
@@ -57,8 +65,11 @@ export function BookAppointmentDialog({
 
   useEffect(() => {
     if (open) {
+      setIsAuthenticated(!!user);
       fetchDoctors();
-      fetchPatientId();
+      if (user) {
+        fetchPatientId();
+      }
     }
   }, [open, user]);
 
@@ -109,7 +120,8 @@ export function BookAppointmentDialog({
       return;
     }
 
-    if (!patientId) {
+    // For authenticated users
+    if (isAuthenticated && !patientId) {
       toast({
         title: "Patient Registration Required",
         description: "Please register as a patient first",
@@ -118,30 +130,57 @@ export function BookAppointmentDialog({
       return;
     }
 
+    // For unauthenticated users
+    if (!isAuthenticated && (!guestName || !guestPhone)) {
+      toast({
+        title: "Missing Information",
+        description: "Please enter your name and phone number",
+        variant: "destructive",
+      });
+      return;
+    }
+
     setLoading(true);
     try {
-      const token = authService.getToken();
+      const body = {
+        doctor_id: selectedDoctor,
+        scheduled_date: selectedDate,
+        scheduled_time: selectedTime,
+        symptoms: symptoms.trim() || null,
+      };
+
+      // Add authenticated patient data
+      if (isAuthenticated) {
+        body.patient_id = patientId;
+      } else {
+        // Add unauthenticated patient data
+        body.patient_name = guestName;
+        body.patient_email = guestEmail || null;
+        body.patient_phone = guestPhone;
+      }
+
+      const headers = {
+        "Content-Type": "application/json",
+      };
+
+      // Only add auth token if user is authenticated
+      if (isAuthenticated) {
+        const token = authService.getToken();
+        if (token) headers["Authorization"] = `Bearer ${token}`;
+      }
+
       const response = await fetch(API_ENDPOINTS.appointments.create, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          patient_id: patientId,
-          doctor_id: selectedDoctor,
-          scheduled_date: selectedDate,
-          scheduled_time: selectedTime,
-          symptoms: symptoms.trim() || null,
-          notes: notes.trim() || null,
-          status: "pending",
-        }),
+        headers,
+        body: JSON.stringify(body),
       });
 
       if (response.ok) {
         toast({
           title: "Appointment Booked!",
-          description: "Your appointment has been scheduled successfully.",
+          description: isAuthenticated 
+            ? "Your appointment has been scheduled successfully."
+            : "Your appointment has been booked. Check your email for confirmation.",
         });
 
         // Reset form
@@ -150,6 +189,9 @@ export function BookAppointmentDialog({
         setSelectedTime("");
         setSymptoms("");
         setNotes("");
+        setGuestName("");
+        setGuestEmail("");
+        setGuestPhone("");
         onOpenChange(false);
         onSuccess?.();
       } else {
@@ -199,6 +241,41 @@ export function BookAppointmentDialog({
         </DialogHeader>
 
         <div className="space-y-4 py-4">
+          {/* Unauthenticated Patient Info */}
+          {!isAuthenticated && (
+            <div className="space-y-2 p-3 bg-blue-50 rounded-lg border border-blue-200">
+              <p className="text-sm font-medium text-blue-900">Guest Booking Information</p>
+              <div className="space-y-2">
+                <div>
+                  <Label>Full Name *</Label>
+                  <Input
+                    value={guestName}
+                    onChange={(e) => setGuestName(e.target.value)}
+                    placeholder="Your full name"
+                  />
+                </div>
+                <div>
+                  <Label>Phone Number *</Label>
+                  <Input
+                    value={guestPhone}
+                    onChange={(e) => setGuestPhone(e.target.value)}
+                    placeholder="Your phone number"
+                    type="tel"
+                  />
+                </div>
+                <div>
+                  <Label>Email (Optional)</Label>
+                  <Input
+                    value={guestEmail}
+                    onChange={(e) => setGuestEmail(e.target.value)}
+                    placeholder="your.email@example.com"
+                    type="email"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Doctor Selection */}
           <div className="space-y-2">
             <Label className="flex items-center gap-2">

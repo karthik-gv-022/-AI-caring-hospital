@@ -16,7 +16,6 @@ router = APIRouter(prefix="/api", tags=["pharmacy"])
 class MedicineResponse(BaseModel):
     id: str
     name: str
-    dosage: str
     price: float
     stock: int
     description: str
@@ -51,9 +50,8 @@ def medicine_to_dict(med: Medicine) -> dict:
     return {
         "id": med.id,
         "name": med.name,
-        "dosage": med.dosage or "",
         "price": float(med.price) if med.price else 0.0,
-        "stock": med.stock or 0,
+        "stock": int(med.stock) if med.stock else 0,
         "description": med.description or ""
     }
 
@@ -75,11 +73,11 @@ def seed_medicines(db: Session):
     """Seed initial medicines if table is empty"""
     if db.query(Medicine).count() == 0:
         sample_medicines = [
-            Medicine(id="med_1", name="Aspirin", dosage="500mg", price="5.99", stock=100, description="Pain reliever and fever reducer"),
-            Medicine(id="med_2", name="Ibuprofen", dosage="200mg", price="7.99", stock=80, description="Anti-inflammatory pain reliever"),
-            Medicine(id="med_3", name="Amoxicillin", dosage="250mg", price="12.99", stock=50, description="Antibiotic for bacterial infections"),
-            Medicine(id="med_4", name="Cetirizine", dosage="10mg", price="8.99", stock=120, description="Allergy relief"),
-            Medicine(id="med_5", name="Omeprazole", dosage="20mg", price="10.99", stock=60, description="Acid reflux treatment"),
+            Medicine(id="med_1", name="Aspirin", price="5.99", stock="100", description="Pain reliever and fever reducer - 500mg"),
+            Medicine(id="med_2", name="Ibuprofen", price="7.99", stock="80", description="Anti-inflammatory pain reliever - 200mg"),
+            Medicine(id="med_3", name="Amoxicillin", price="12.99", stock="50", description="Antibiotic for bacterial infections - 250mg"),
+            Medicine(id="med_4", name="Cetirizine", price="8.99", stock="120", description="Allergy relief - 10mg"),
+            Medicine(id="med_5", name="Omeprazole", price="10.99", stock="60", description="Acid reflux treatment - 20mg"),
         ]
         for med in sample_medicines:
             db.add(med)

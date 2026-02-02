@@ -1,6 +1,13 @@
-from sqlalchemy import Column, String, DateTime, ForeignKey
+from sqlalchemy import Column, String, DateTime, ForeignKey, Date, Time, Enum
 from sqlalchemy.sql import func
 from database import Base
+import enum
+
+
+class AppointmentStatus(str, enum.Enum):
+    booked = "booked"
+    cancelled = "cancelled"
+    completed = "completed"
 
 class User(Base):
     __tablename__ = "users"
@@ -39,11 +46,16 @@ class Appointment(Base):
     __tablename__ = "appointments"
 
     id = Column(String(50), primary_key=True, index=True)
-    patient_id = Column(String(50), ForeignKey("patients.id"))
-    doctor_id = Column(String(50))
-    scheduled_date = Column(String(20))
-    scheduled_time = Column(String(20))
-    status = Column(String(20))
+    patient_id = Column(String(50), ForeignKey("patients.id"), nullable=True)
+    patient_name = Column(String(100), nullable=False)
+    patient_phone = Column(String(20), nullable=False)
+    patient_email = Column(String(100), nullable=True)
+    doctor_id = Column(String(50), nullable=False)
+    department = Column(String(100), nullable=True)
+    appointment_date = Column(Date, nullable=False)
+    appointment_time = Column(Time, nullable=False)
+    symptoms = Column(String(500), nullable=True)
+    status = Column(Enum(AppointmentStatus), default=AppointmentStatus.booked, nullable=False)
     created_at = Column(DateTime, server_default=func.now())
 
 

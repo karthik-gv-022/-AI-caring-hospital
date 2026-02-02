@@ -2,30 +2,41 @@
 from fastapi import APIRouter, HTTPException, status, Depends
 from pydantic import BaseModel
 from typing import List, Optional
+from datetime import date, time
 from sqlalchemy.orm import Session
+import uuid
 
 from database import get_db
-from models import Appointment
+from models import Appointment, AppointmentStatus
 
 router = APIRouter(prefix="/api", tags=["appointments"])
 
 
 # Request/Response Models
 class AppointmentRequest(BaseModel):
-    patient_id: str
+    patient_id: Optional[str] = None
+    patient_name: str
+    patient_phone: str
+    patient_email: Optional[str] = None
     doctor_id: str
-    scheduled_date: str
-    scheduled_time: str
-    symptoms: Optional[str] = ""
+    department: Optional[str] = None
+    appointment_date: date
+    appointment_time: time
+    symptoms: Optional[str] = None
+    status: Optional[str] = "booked"
 
 
 class AppointmentResponse(BaseModel):
     id: str
-    patient_id: str
+    patient_id: Optional[str]
+    patient_name: str
+    patient_phone: str
+    patient_email: Optional[str]
     doctor_id: str
-    scheduled_date: str
-    scheduled_time: str
-    symptoms: str
+    department: Optional[str]
+    appointment_date: date
+    appointment_time: time
+    symptoms: Optional[str]
     status: str
     created_at: Optional[str] = None
 
@@ -38,11 +49,15 @@ def appointment_to_dict(apt: Appointment) -> dict:
     return {
         "id": apt.id,
         "patient_id": apt.patient_id,
+        "patient_name": apt.patient_name,
+        "patient_phone": apt.patient_phone,
+        "patient_email": apt.patient_email,
         "doctor_id": apt.doctor_id,
-        "scheduled_date": apt.scheduled_date,
-        "scheduled_time": apt.scheduled_time,
+        "department": apt.department,
+        "appointment_date": apt.appointment_date.isoformat() if apt.appointment_date else None,
+        "appointment_time": apt.appointment_time.isoformat() if apt.appointment_time else None,
         "symptoms": apt.symptoms or "",
-        "status": apt.status,
+        "status": apt.status.value if isinstance(apt.status, AppointmentStatus) else apt.status,
         "created_at": apt.created_at.isoformat() if apt.created_at else None
     }
 
@@ -76,14 +91,26 @@ async def get_appointment(appointment_id: str, db: Session = Depends(get_db)):
 
 @router.post("/appointments", response_model=AppointmentResponse)
 async def book_appointment(request: AppointmentRequest, db: Session = Depends(get_db)):
-    """Book a new appointment"""
+    """Book a new appointment - works for both authenticated and unauthenticated patients"""
+    # Validate: patient_name and patient_phone are required
+    if not request.patient_name or not request.patient_phone:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="patient_name and patient_phone are required"
+        )
+    
     new_apt = Appointment(
+        id=str(uuid.uuid4()),
         patient_id=request.patient_id,
+        patient_name=request.patient_name,
+        patient_phone=request.patient_phone,
+        patient_email=request.patient_email,
         doctor_id=request.doctor_id,
-        scheduled_date=request.scheduled_date,
-        scheduled_time=request.scheduled_time,
+        department=request.department,
+        appointment_date=request.appointment_date,
+        appointment_time=request.appointment_time,
         symptoms=request.symptoms or "",
-        status="pending"
+        status=AppointmentStatus(request.status) if request.status else AppointmentStatus.booked
     )
     db.add(new_apt)
     db.commit()
@@ -102,7 +129,7 @@ async def cancel_appointment(appointment_id: str, db: Session = Depends(get_db))
             detail="Appointment not found"
         )
     
-    apt.status = "cancelled"
+    apt.status = AppointmentStatus.cancelled
     db.commit()
     db.refresh(apt)
     
